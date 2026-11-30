@@ -20,9 +20,11 @@
 # Example: cd ${SCRATCH}/cases/era5_l136_test && ~/era5/l136_streams.sh
 # A year given as an argument (older usage, e.g. "l136_streams.sh 2000") is ignored;
 # the years always come from the case.
-set -e
+set -e                                  # Stop at the first command that fails
+# Shared ERA5 forcing directory; the L136 files are in its *_30m subdirectories
 D=/global/cfs/cdirs/e3sm/inputdata/atm/datm7/atm_forcing.datm7.ERA.6HRLY.0.25d.v5.c180614
 [ -f env_case.xml ] || { echo "ERROR: run this inside a case directory"; exit 1; }
+# Read the first and last forcing years from the case, so the streams match what the model will read
 Y0=$(./xmlquery DATM_CLMNCEP_YR_START --value)
 Y1=$(./xmlquery DATM_CLMNCEP_YR_END --value)
 echo "Forcing years from the case: ${Y0} to ${Y1}"
@@ -52,6 +54,8 @@ w10 w10 w wind wind wind wind_30m w10 w
 sp sp p pbot pbot pbot pbot_30m sp p"
 
 # Keep only the requested variables (default: all four); the third word of each line is new_var
+# For example, "l136_streams.sh q t" keeps the d2m and t2m lines and drops the w10 and sp lines.
+# A four digit argument is an old style year and is skipped; anything else stops the script.
 sel=""
 for a in "$@"; do
     case ${a} in
@@ -61,10 +65,13 @@ for a in "$@"; do
     esac
 done
 [ -n "${sel}" ] && swaps=$(echo "${sel}" | sed '/^$/d')
+# List of the stream names that will be changed, e.g. "d2m t2m w10 sp"
 streams=$(echo "${swaps}" | awk '{print $1}' | xargs)
 echo "Streams to change: ${streams}"
 
-# Make sure every input file exists before changing anything
+# Make sure every input file exists before changing anything:
+# for each stream, each forcing year, and each month, the L136 file must exist and not be empty.
+# If any is missing, list all missing files and stop without writing any stream file.
 missing=0
 while read stream old_var new_var old_datm new_datm old_drc new_drc old_file_tag new_file_tag; do
     for yr in $(seq ${Y0} ${Y1}); do
@@ -76,7 +83,10 @@ while read stream old_var new_var old_datm new_datm old_drc new_drc old_file_tag
 done <<< "${swaps}"
 [ ${missing} -eq 0 ] || { echo "L136 files are missing for some of ${Y0} to ${Y1}; nothing changed"; exit 1; }
 
+# Write the default stream files into CaseDocs so they can be copied below
 ./preview_namelists > /dev/null
+# For each stream: copy the default stream file to user_<name> (CIME uses a user_ file in place of
+# the default one), make it writable, then edit the copy with the three sed commands
 while read stream old_var new_var old_datm new_datm old_drc new_drc old_file_tag new_file_tag; do
     S=datm.streams.txt.ERA56HR.${stream}
     [ -f CaseDocs/${S} ] || { echo "ERROR: CaseDocs/${S} not found"; exit 1; }
@@ -92,9 +102,16 @@ while read stream old_var new_var old_datm new_datm old_drc new_drc old_file_tag
     sed -i "/<fieldInfo>/,/<\/fieldInfo>/s/elmforc\.ERA5\.c2018\.0\.25d\.${old_file_tag}\.\([0-9]\{4\}-\)/elmforc.ERA5.L136.0.25d.${new_file_tag}.\1/" user_${S}
 done <<< "${swaps}"
 
+# Regenerate CaseDocs; it now reflects the edited user_ stream files
 ./preview_namelists > /dev/null
+# Expected number of L136 files per stream: 12 months for each forcing year
 nexp=$(( (Y1 - Y0 + 1) * 12 ))
 echo "Check: each stream should show the L136 variable, the _30m directory, ${nexp} L136 files, and 0 default files left"
+# For each changed stream, print from CaseDocs:
+#   map                 the variable mapping, e.g. "q shum"
+#   dir                 the last part of the data directory, e.g. qbot_30m
+#   L136 files          how many file names are L136 files (should equal ${nexp})
+#   default files left  how many file names are still default c2018 files (should be 0)
 for stream in ${streams}; do
     S=CaseDocs/datm.streams.txt.ERA56HR.${stream}
     fld=$(sed -n '/<fieldInfo>/,/<\/fieldInfo>/p' ${S})
