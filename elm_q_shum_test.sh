@@ -10,6 +10,7 @@
 #
 # Usage: ./elm_q_shum_test.sh [case_dir]
 # Example: ./elm_q_shum_test.sh ${SCRATCH}/cases/era5_l136_test
+# Example: YR=2001 ./elm_q_shum_test.sh ${SCRATCH}/cases/era5_l136_test_2001   (another test year)
 
 set -e
 
@@ -23,7 +24,7 @@ E3SM_SRC=${E3SM_SRC:-${HOME}/E3SM}                     # E3SM source checkout
 CASE=${1:-${SCRATCH}/cases/era5_l136_test}             # Case directory
 PROJECT=${PROJECT:-e3sm}                               # NERSC CPU account
 D=/global/cfs/cdirs/e3sm/inputdata/atm/datm7/atm_forcing.datm7.ERA.6HRLY.0.25d.v5.c180614
-YR=2000                                                # Only 2000 has been processed so far
+YR=${YR:-2000}                                         # Test year; any year with L136 files in the *_30m directories
 
 # Step 0: Make sure the stream script and all L136 files exist before creating anything
 [ -x ${SCRIPT_DIR}/l136_streams.sh ] || { echo "ERROR: ${SCRIPT_DIR}/l136_streams.sh not found or not executable"; exit 1; }
@@ -48,9 +49,21 @@ cd ${CASE}
 ./xmlchange JOB_WALLCLOCK_TIME=00:30:00
 
 # Step 3: Point the humidity, temperature, wind, and pressure streams at the L136 files
-# (after case.setup and the year settings, before case.build). l136_streams.sh writes
-# user_datm.streams.txt.ERA56HR.{d2m,t2m,w10,sp} and prints a check of each stream
-${SCRIPT_DIR}/l136_streams.sh ${YR}
+# (after case.setup and the year settings, before case.build). For each of the four
+# streams d2m, t2m, w10, and sp, l136_streams.sh copies the default stream file from
+# CaseDocs to the case's own user_datm.streams.txt.ERA56HR.<stream>, which CIME then uses
+# in place of the default, and edits it with three sed commands. Each sed changes only the
+# lines between <fieldInfo> and </fieldInfo>, so the grid in <domainInfo> is unchanged:
+#   (1) Variable mapping: file variable and DATM field, e.g. "d2m  tdew" becomes "q  shum",
+#       so DATM reads q as specific humidity and uses it directly instead of dew point
+#   (2) Data directory: the trailing /tdew in <filePath> becomes /qbot_30m
+#   (3) File names: elmforc.ERA5.c2018.0.25d.d2m.YYYY-MM.nc becomes
+#       elmforc.ERA5.L136.0.25d.q.YYYY-MM.nc for every month of every forcing year
+# The t2m, w10, and sp streams change the same way (t tbot, w wind, p pbot; *_30m directories).
+# l136_streams.sh reads the forcing years from the case (set in Step 2) and ends by printing
+# each stream's mapping, directory, number of L136 files, and number of default files left (0).
+# To switch only some fields, list them, e.g. "l136_streams.sh q" for humidity only
+${SCRIPT_DIR}/l136_streams.sh
 
 # Step 4: ELM output for the sanity checks
 #   h0: 6 hourly means; h1: 6 hourly instantaneous values (compare with the L136 inputs);
